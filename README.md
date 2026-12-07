@@ -67,6 +67,8 @@ API, and pi-side model config. If a Meridian bug bites, report it upstream
    meridian-agy models, keep `reserveTokens` near 20000 and set
    `keepRecentTokens` near 445000 so each summary covers ~15k tokens
    (~60 KB) and the previous summary stays small enough for the next one.
+   Live values: `examples/pi-settings-compaction.json` (merge into
+   `~/.pi/agent/settings.json`).
 5. **After ANY manual session-file edit: restart pi-web**
    (`launchctl kickstart -k "gui/$(id -u)/com.agegr.pi-web"`) — the running
    process keeps the old history in memory and will overwrite or resend it.

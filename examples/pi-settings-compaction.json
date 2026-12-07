@@ -1,0 +1,10 @@
+{
+  "compaction": {
+    "modelOverrides": {
+      "meridian-agy/gemini-4-hydrogen": { "reserveTokens": 20000, "keepRecentTokens": 445000 },
+      "meridian-agy/gemini-4-hydrogen-high": { "reserveTokens": 20000, "keepRecentTokens": 445000 },
+      "meridian-agy/gemini-4-neon": { "reserveTokens": 20000, "keepRecentTokens": 445000 },
+      "meridian-agy/gemini-4-carbon": { "reserveTokens": 20000, "keepRecentTokens": 445000 }
+    }
+  }
+}
