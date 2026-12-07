@@ -44,6 +44,10 @@ API, and pi-side model config. If a Meridian bug bites, report it upstream
 - `extensions/meridian-agy-compact.ts` — pi extension. Copy to
   `~/.pi/agent/extensions/`. Compacts meridian-agy threads when the history pi
   will resend passes 160k tokens, in a slice small enough for Meridian.
+- `extensions/meridian-agy-strip-images.ts` — pi extension. Copy to
+  `~/.pi/agent/extensions/`. On every request, drops page-render images from
+  earlier turns (keeps at most 4 from the current turn) and caps huge tool
+  results. A prompt cannot do this: pi resends stored base64 itself.
 
 ## pi-side config (outside this repo)
 
@@ -59,7 +63,11 @@ API, and pi-side model config. If a Meridian bug bites, report it upstream
 
 1. **413 "Request exceeds 8 MiB"** — Meridian's hard body cap, fired before
    anything else. Session history carries megabytes of base64 (images/PDFs).
-   Fix: `tools/strip-session-images.py`, then restart pi-web, then continue.
+   Prevention: `extensions/meridian-agy-strip-images.ts` (loaded from
+   `~/.pi/agent/extensions/`). Recovery for a session already over the cap:
+   `tools/strip-session-images.py`, then restart pi-web, then continue.
+   Restart is required: the running process resends its in-memory copy and
+   can overwrite the stripped file.
 2. **409 "tool result was already consumed"** — a failed turn (timeout/5xx)
    consumed tool results; ≤1.94.0 didn't allow retries, 1.95+ records
    interrupted continuations. If it still appears: reload the session, start a
