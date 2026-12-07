@@ -37,14 +37,21 @@ API, and pi-side model config. If a Meridian bug bites, report it upstream
 - `tools/strip-session-images.py` — emergency surgery: removes embedded base64
   images from a pi session jsonl (replaces with stubs naming the on-disk file),
   when a session's resent payload exceeds transport limits.
+- `bin/meridian-agy-patch-usage.sh` — launch-time fix: do not sum agy's
+  per-step `cache_read` (cap at 180k). Re-applied on every start so an npm
+  upgrade does not silently restore the 409. Refuses to start if the pattern
+  is gone.
+- `extensions/meridian-agy-compact.ts` — pi extension. Copy to
+  `~/.pi/agent/extensions/`. Compacts meridian-agy threads when the history pi
+  will resend passes 160k tokens, in a slice small enough for Meridian.
 
 ## pi-side config (outside this repo)
 
 - `~/.pi/agent/models.json` — provider `meridian-agy` with bare family models
   `gemini-4-neon` / `gemini-4-carbon` / `gemini-4-hydrogen`, `compat.forceAdaptiveThinking: true`
   (lets the thinking button pick real effort incl. Neon xhigh; Carbon has no
-  xhigh on AI Pro), and **`contextWindow: 4000000`** — deliberately nominal, see
-  playbook #3. Reference copy: `examples/pi-models-meridian-agy.json`.
+  xhigh on AI Pro), and **`contextWindow: 480000`** (Meridian's real budget).
+  Reference copy: `examples/pi-models-meridian-agy.json`.
 - `~/.pi/agent/settings.json` — thinking-level pins per model; compaction
   overrides in `examples/pi-settings-compaction.json`.
 
@@ -58,31 +65,22 @@ API, and pi-side model config. If a Meridian bug bites, report it upstream
    interrupted continuations. If it still appears: reload the session, start a
    new one if the reply is missing; never retry a consumed turn.
 3. **409 "Pending Antigravity tool continuation changed its model, session or
-   execution controls"** — root cause found 2026-12-07: Meridian sums agy's
-   `cache_read_tokens` over every internal step of a turn and reports the sum
-   as Anthropic `cache_read_input_tokens`. pi-ai computes context =
-   input + output + cacheRead and **clamps `max_tokens` to
-   `contextWindow − context − 4096` on every request**. Once that inflated
-   total crosses 410,368 (480000 − 65536 − 4096) the next request carries a
-   smaller `max_tokens`, Meridian's pending-continuation contract sees a
-   changed control and rejects the continuation. Verified: the only two 409s in
-   a 55-message session followed the only two replies with total > 410,368.
-   The same inflation makes pi's meter show e.g. 847k/480k and fires phantom
-   auto-compaction (→ #4). Fix (config only): `contextWindow: 4000000` for the
-   meridian-agy models, so the clamp never bites; Meridian enforces its own
-   480k budget anyway. The stuck run retires itself after 60 s
-   (`MERIDIAN_AGY_TOOL_TIMEOUT_MS`), so just send a fresh message after
-   reloading pi-web; never retry the failed turn.
+   execution controls"** — Meridian summed agy's per-step `cache_read` and pi
+   treated that sum as the current context. Above ~410k, pi shrinks
+   `max_tokens` on the tool continuation and Meridian rejects the contract
+   change. Fix: `bin/meridian-agy-patch-usage.sh` (applied by the launch
+   script) keeps the largest step and caps it at 180k, so a 480k window never
+   crosses the clamp line. Do not raise `contextWindow` to hide this.
 4. **400 "prompt is too long: newest complete turn exceeds …"** — not the
    480k context budget. Meridian will not send agy a single prompt over
    **190 KB / ~52k estimated tokens** (`AG_MAX_PROMPT_BYTES`, step token cap).
    Pi compaction serializes everything it wants summarized into **one user
-   message**, which Meridian cannot split. A large `reserveTokens` only makes
-   Pi compact earlier; it does not shrink that message. With the 4M nominal
-   window auto-compaction never fires; manual `/compact` only works while the
-   real context is small (< ~40k tokens). Start a fresh thread per document.
-   Values: `examples/pi-settings-compaction.json` (merge into
-   `~/.pi/agent/settings.json`).
+   message**, which Meridian cannot split. Built-in compaction therefore keeps
+   the last 130k tokens and summarizes only the overflow, with a small summary
+   output cap (`reserveTokens: 12000`). `extensions/meridian-agy-compact.ts`
+   runs that compact when the history pi will resend passes 160k tokens, after
+   the turn has finished (not mid-tool). Values:
+   `examples/pi-settings-compaction.json`.
 5. **After ANY manual session-file edit: restart pi-web**
    (`launchctl kickstart -k "gui/$(id -u)/com.agegr.pi-web"`) — the running
    process keeps the old history in memory and will overwrite or resend it.

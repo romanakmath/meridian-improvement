@@ -10,7 +10,7 @@
           "name": "Gemini 4 Hydrogen (Antigravity)",
           "reasoning": true,
           "input": ["text", "image"],
-          "contextWindow": 4000000,
+          "contextWindow": 480000,
           "maxTokens": 65536,
           "compat": { "forceAdaptiveThinking": true },
           "thinkingLevelMap": { "off": null, "minimal": null, "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": null }
@@ -20,7 +20,7 @@
           "name": "Gemini 4 Neon (Antigravity)",
           "reasoning": true,
           "input": ["text", "image"],
-          "contextWindow": 4000000,
+          "contextWindow": 480000,
           "maxTokens": 65536,
           "compat": { "forceAdaptiveThinking": true },
           "thinkingLevelMap": { "off": null, "minimal": null, "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": null }
@@ -30,7 +30,7 @@
           "name": "Gemini 4 Carbon (Antigravity)",
           "reasoning": true,
           "input": ["text", "image"],
-          "contextWindow": 4000000,
+          "contextWindow": 480000,
           "maxTokens": 65536,
           "compat": { "forceAdaptiveThinking": true },
           "thinkingLevelMap": { "off": null, "minimal": null, "low": "low", "medium": "medium", "high": "high", "xhigh": null, "max": null }
