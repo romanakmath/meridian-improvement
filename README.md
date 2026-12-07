@@ -58,11 +58,15 @@ API, and pi-side model config. If a Meridian bug bites, report it upstream
 3. **409 "changed its model, session or execution controls"** — model/thinking
    switched between tool-call delivery and the result. Turn is dead; send a
    fresh message, never retry. Don't switch models mid-tool-round.
-4. **400 "prompt is too long: newest complete turn exceeds …"** — Meridian's
-   per-turn token guard (480k est tokens for hydrogen family). Hits pi's
-   compaction, which sends the whole context as ONE summarizer turn. Fix:
-   compact early and manually, while the context still fits (~<1.8 MB);
-   otherwise disable auto-compaction for the session.
+4. **400 "prompt is too long: newest complete turn exceeds …"** — not the
+   480k context budget. Meridian will not send agy a single prompt over
+   **190 KB / ~52k estimated tokens** (`AG_MAX_PROMPT_BYTES`, step token cap).
+   Pi compaction serializes everything it wants summarized into **one user
+   message**, which Meridian cannot split. A large `reserveTokens` only makes
+   Pi compact earlier; it does not shrink that message. For the 480k
+   meridian-agy models, keep `reserveTokens` near 20000 and set
+   `keepRecentTokens` near 445000 so each summary covers ~15k tokens
+   (~60 KB) and the previous summary stays small enough for the next one.
 5. **After ANY manual session-file edit: restart pi-web**
    (`launchctl kickstart -k "gui/$(id -u)/com.agegr.pi-web"`) — the running
    process keeps the old history in memory and will overwrite or resend it.
