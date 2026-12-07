@@ -1,4 +1,4 @@
-# meridian-setup
+# meridian-improvement
 
 Reproducible setup for the pi → Meridian → agy bridge (Google AI Pro models
 Neon / Carbon / Hydrogen in pi and pi-web). This repo documents the whole
