@@ -41,10 +41,12 @@ API, and pi-side model config. If a Meridian bug bites, report it upstream
 ## pi-side config (outside this repo)
 
 - `~/.pi/agent/models.json` — provider `meridian-agy` with bare family models
-  `gemini-4-neon` / `gemini-4-carbon` / `gemini-4-hydrogen`, contextWindow
-  480000, `compat.forceAdaptiveThinking: true` (lets the thinking button pick
-  real effort incl. Neon xhigh; Carbon has no xhigh on AI Pro).
-- `~/.pi/agent/settings.json` — thinking-level pins per model.
+  `gemini-4-neon` / `gemini-4-carbon` / `gemini-4-hydrogen`, `compat.forceAdaptiveThinking: true`
+  (lets the thinking button pick real effort incl. Neon xhigh; Carbon has no
+  xhigh on AI Pro), and **`contextWindow: 4000000`** — deliberately nominal, see
+  playbook #3. Reference copy: `examples/pi-models-meridian-agy.json`.
+- `~/.pi/agent/settings.json` — thinking-level pins per model; compaction
+  overrides in `examples/pi-settings-compaction.json`.
 
 ## Recovery playbook (learned 2026-12-02 … 12-07)
 
@@ -55,23 +57,46 @@ API, and pi-side model config. If a Meridian bug bites, report it upstream
    consumed tool results; ≤1.94.0 didn't allow retries, 1.95+ records
    interrupted continuations. If it still appears: reload the session, start a
    new one if the reply is missing; never retry a consumed turn.
-3. **409 "changed its model, session or execution controls"** — model/thinking
-   switched between tool-call delivery and the result. Turn is dead; send a
-   fresh message, never retry. Don't switch models mid-tool-round.
+3. **409 "Pending Antigravity tool continuation changed its model, session or
+   execution controls"** — root cause found 2026-12-07: Meridian sums agy's
+   `cache_read_tokens` over every internal step of a turn and reports the sum
+   as Anthropic `cache_read_input_tokens`. pi-ai computes context =
+   input + output + cacheRead and **clamps `max_tokens` to
+   `contextWindow − context − 4096` on every request**. Once that inflated
+   total crosses 410,368 (480000 − 65536 − 4096) the next request carries a
+   smaller `max_tokens`, Meridian's pending-continuation contract sees a
+   changed control and rejects the continuation. Verified: the only two 409s in
+   a 55-message session followed the only two replies with total > 410,368.
+   The same inflation makes pi's meter show e.g. 847k/480k and fires phantom
+   auto-compaction (→ #4). Fix (config only): `contextWindow: 4000000` for the
+   meridian-agy models, so the clamp never bites; Meridian enforces its own
+   480k budget anyway. The stuck run retires itself after 60 s
+   (`MERIDIAN_AGY_TOOL_TIMEOUT_MS`), so just send a fresh message after
+   reloading pi-web; never retry the failed turn.
 4. **400 "prompt is too long: newest complete turn exceeds …"** — not the
    480k context budget. Meridian will not send agy a single prompt over
    **190 KB / ~52k estimated tokens** (`AG_MAX_PROMPT_BYTES`, step token cap).
    Pi compaction serializes everything it wants summarized into **one user
    message**, which Meridian cannot split. A large `reserveTokens` only makes
-   Pi compact earlier; it does not shrink that message. For the 480k
-   meridian-agy models, keep `reserveTokens` near 20000 and set
-   `keepRecentTokens` near 445000 so each summary covers ~15k tokens
-   (~60 KB) and the previous summary stays small enough for the next one.
-   Live values: `examples/pi-settings-compaction.json` (merge into
+   Pi compact earlier; it does not shrink that message. With the 4M nominal
+   window auto-compaction never fires; manual `/compact` only works while the
+   real context is small (< ~40k tokens). Start a fresh thread per document.
+   Values: `examples/pi-settings-compaction.json` (merge into
    `~/.pi/agent/settings.json`).
 5. **After ANY manual session-file edit: restart pi-web**
    (`launchctl kickstart -k "gui/$(id -u)/com.agegr.pi-web"`) — the running
    process keeps the old history in memory and will overwrite or resend it.
+
+## Upstream bugs to report (not patched here)
+
+- **Meridian**: `cache_read_input_tokens` is a per-step sum (incl. history
+  priming), not the prompt's cached size. Clients using Anthropic semantics
+  (context = input + cacheRead) get inflated context. Should report the final
+  step's values.
+- **pi-ai** `clampMaxTokensToContext`: changes `max_tokens` between a tool
+  call and its continuation whenever the estimate crosses the clamp line.
+  Proxies with strict continuation contracts (Meridian) reject that. Keep
+  `max_tokens` stable within a turn, or let Meridian tolerate it.
 
 ## Upgrade procedure
 

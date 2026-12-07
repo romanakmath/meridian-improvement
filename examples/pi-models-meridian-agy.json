@@ -1,0 +1,41 @@
+{
+  "providers": {
+    "meridian-agy": {
+      "api": "anthropic-messages",
+      "baseUrl": "http://127.0.0.1:3457",
+      "apiKey": "local-placeholder",
+      "models": [
+        {
+          "id": "gemini-4-hydrogen",
+          "name": "Gemini 4 Hydrogen (Antigravity)",
+          "reasoning": true,
+          "input": ["text", "image"],
+          "contextWindow": 4000000,
+          "maxTokens": 65536,
+          "compat": { "forceAdaptiveThinking": true },
+          "thinkingLevelMap": { "off": null, "minimal": null, "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": null }
+        },
+        {
+          "id": "gemini-4-neon",
+          "name": "Gemini 4 Neon (Antigravity)",
+          "reasoning": true,
+          "input": ["text", "image"],
+          "contextWindow": 4000000,
+          "maxTokens": 65536,
+          "compat": { "forceAdaptiveThinking": true },
+          "thinkingLevelMap": { "off": null, "minimal": null, "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": null }
+        },
+        {
+          "id": "gemini-4-carbon",
+          "name": "Gemini 4 Carbon (Antigravity)",
+          "reasoning": true,
+          "input": ["text", "image"],
+          "contextWindow": 4000000,
+          "maxTokens": 65536,
+          "compat": { "forceAdaptiveThinking": true },
+          "thinkingLevelMap": { "off": null, "minimal": null, "low": "low", "medium": "medium", "high": "high", "xhigh": null, "max": null }
+        }
+      ]
+    }
+  }
+}
