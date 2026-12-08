@@ -47,7 +47,9 @@ API, and pi-side model config. If a Meridian bug bites, report it upstream
 - `extensions/meridian-agy-strip-images.ts` — pi extension. Copy to
   `~/.pi/agent/extensions/`. On every request, drops page-render images from
   earlier turns (keeps at most 4 from the current turn) and caps huge tool
-  results. A prompt cannot do this: pi resends stored base64 itself.
+  results. A prompt cannot do this: pi resends stored base64 itself. Also
+  caps `cacheRead` on each stored meridian-agy reply (`message_end`) so pi
+  never clamps `max_tokens` on a later continuation (playbook 3b).
 
 ## pi-side config (outside this repo)
 
@@ -79,6 +81,24 @@ API, and pi-side model config. If a Meridian bug bites, report it upstream
    change. Fix: `bin/meridian-agy-patch-usage.sh` (applied by the launch
    script) keeps the largest step and caps it at 180k, so a 480k window never
    crosses the clamp line. Do not raise `contextWindow` to hide this.
+   **Seen again 2026-12-07, twice over.** (a) The Meridian process had been
+   up since Dec 4 and was still running the unpatched code from memory
+   (`cacheRead` climbed to 500568 in the session). The patch edits a file;
+   only a restart makes it live: check `ps -o lstart -p $(launchctl print
+   "gui/$(id -u)/com.roman.meridian-agy" | awk '/pid =/{print $3}')` against
+   the dist mtime, then `launchctl kickstart -k "gui/$(id -u)/com.roman.meridian-agy"`.
+   (b) **Restarting Meridian does NOT repair the session.** pi's context
+   estimate (`estimateContextTokens`) trusts the usage stored on the last
+   good assistant message. With `cacheRead: 500568` stored there, every new
+   request in that session is sent with `max_tokens` clamped to 1; the model
+   still answers (Meridian treats `max_tokens` as advisory), that reply
+   reports a small usage, and the tool continuation is sent with `max_tokens`
+   65536 → contract change → 409. Every retry forks from the same poisoned
+   parent, so it 409s forever. Fix: cap `cacheRead` (and recompute
+   `totalTokens`) on stored meridian-agy assistant usages, then SIGKILL and
+   restart pi-web so it reloads the file. Prevention: the `message_end` hook
+   in `meridian-agy-strip-images.ts` caps each stored reply at 180k. Verify
+   with the estimator: the next request must yield `max_tokens == 65536`.
 4. **400 "prompt is too long: newest complete turn exceeds …"** — not the
    480k context budget. Meridian will not send agy a single prompt over
    **190 KB / ~52k estimated tokens** (`AG_MAX_PROMPT_BYTES`, step token cap).
@@ -92,6 +112,14 @@ API, and pi-side model config. If a Meridian bug bites, report it upstream
 5. **After ANY manual session-file edit: restart pi-web**
    (`launchctl kickstart -k "gui/$(id -u)/com.agegr.pi-web"`) — the running
    process keeps the old history in memory and will overwrite or resend it.
+   The same holds for Meridian after a dist patch or an `npm install`: a
+   patched file does not change a running process (see 3).
+6. **A `context` hook must be stable within a turn.** Meridian binds a pending
+   tool continuation to the exact history it delivered (`historyKey`) and to
+   its execution contract. Any request-time rewrite that changes an already-
+   delivered prefix between the tool call and its continuation is a 409.
+   `meridian-agy-strip-images.ts` therefore decides each image's fate once per
+   turn (`turn_start` resets the admitted set) instead of sliding a window.
 
 ## Upstream bugs to report (not patched here)
 
