@@ -31,8 +31,9 @@ API, and pi-side model config. If a Meridian bug bites, report it upstream
 - `LaunchAgents/com.roman.meridian-agy.plist` — runs the launch script as a
   user agent; logs to `~/Library/Logs/meridian/`.
 - `bin/install-agy-pin.sh` — installs agy 1.5.13 from Google's official
-  tarball (sha256-checked), wraps `/opt/homebrew/bin/agy`, disables agy
-  self-update. **Never `brew install --cask antigravity-cli`** — it shadows
+  tarball (sha256-checked, `darwin-arm` path), wraps `/opt/homebrew/bin/agy`,
+  sets `uchg` on binary + wrapper so agy's self-updater cannot replace them
+  in place. **Never `brew install --cask antigravity-cli`** — it shadows
   the pin with the newest version and Meridian refuses to start.
 - `tools/strip-session-images.py` — emergency surgery: removes embedded base64
   images from a pi session jsonl (replaces with stubs naming the on-disk file),
@@ -120,6 +121,18 @@ API, and pi-side model config. If a Meridian bug bites, report it upstream
    delivered prefix between the tool call and its continuation is a 409.
    `meridian-agy-strip-images.ts` therefore decides each image's fate once per
    turn (`turn_start` resets the admitted set) instead of sliding a window.
+7. **503 "Unsupported agy version 1.5.26; this Meridian build validates agy
+   1.5.13"** (2026-12-08) — agy's self-updater replaced the binary *inside*
+   the pinned dir in place (`AGY_CLI_DISABLE_AUTO_UPDATE=true` did not stop
+   it): the pin guarded the path, not the bytes. Same morning Google renamed
+   the tarball dir `darwin-arm64` → `darwin-arm`, so the old pin script 404'd
+   and looked like the version was gone. Fix (script rewritten):
+   `bin/install-agy-pin.sh` re-installs sha256-verified 1.5.13 (URL under
+   `darwin-arm`, bash-3.2 compatible, sets `uchg` on binary + wrapper so the
+   updater cannot overwrite them), then restart meridian and confirm
+   `/health` shows `cliVersion: 1.5.13`. To move deliberately: unlock with
+   `chflags nouchg`, install the target version, add its build number + sha
+   to the script's case, and use a Meridian whose gate validates it.
 
 ## Upstream bugs to report (not patched here)
 
