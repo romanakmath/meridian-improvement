@@ -11,7 +11,7 @@ All customization uses supported mechanisms: env vars, the official plugin
 API, and pi-side model config. If a Meridian bug bites, report it upstream
 (github.com/rynfar/meridian) instead of patching.
 
-## Stack (verified working 2026-12-07)
+## Stack (verified working 2026-12-12)
 
 | Component | Version | Notes |
 |---|---|---|
@@ -38,19 +38,33 @@ API, and pi-side model config. If a Meridian bug bites, report it upstream
 - `tools/strip-session-images.py` — emergency surgery: removes embedded base64
   images from a pi session jsonl (replaces with stubs naming the on-disk file),
   when a session's resent payload exceeds transport limits.
+- `tools/test-meridian-compact.mjs` — offline + `--live` verification harness
+  for both extensions (jiti load check, exact Meridian token weighting,
+  post-compaction active-context isolation, adversarial chunk packing,
+  `agent_settled` lifecycle, and live multi-chunk compaction via Meridian).
 - `bin/meridian-agy-patch-usage.sh` — launch-time fix: do not sum agy's
   per-step `cache_read` (cap at 180k). Re-applied on every start so an npm
   upgrade does not silently restore the 409. Refuses to start if the pattern
   is gone.
 - `extensions/meridian-agy-compact.ts` — pi extension. Copy to
-  `~/.pi/agent/extensions/`. Compacts meridian-agy threads when the history pi
-  will resend passes 160k tokens, in a slice small enough for Meridian.
+  `~/.pi/agent/extensions/`. Does two jobs for `meridian-agy` models:
+  (1) estimates Meridian's real active (post-compaction) context using
+  Meridian's UTF-8 token weighting plus cumulative output tokens, shows it in
+  the `meridian-ctx` status item, and triggers `ctx.compact()` on
+  `agent_settled` (deferred one tick so UI clients settle first) once active
+  context passes 220k effective / 150k resent tokens;
+  (2) intercepts `session_before_compact` for ALL compactions (manual
+  `/compact`, proactive auto-compact, and mid-run overflow recovery) and
+  summarizes in Meridian-safe chunks (`<= 145 KB` JSON bytes and `<= 38k`
+  Meridian tokens each) so compaction can never 400 on Meridian's single-step
+  limit.
 - `extensions/meridian-agy-strip-images.ts` — pi extension. Copy to
   `~/.pi/agent/extensions/`. On every request, drops page-render images from
-  earlier turns (keeps at most 4 from the current turn) and caps huge tool
-  results. A prompt cannot do this: pi resends stored base64 itself. Also
-  caps `cacheRead` on each stored meridian-agy reply (`message_end`) so pi
-  never clamps `max_tokens` on a later continuation (playbook 3b).
+  earlier turns (keeps at most 4 from the current run, reset on `agent_start`)
+  and caps huge tool results. A prompt cannot do this: pi resends stored
+  base64 itself. Also caps `cacheRead` on each stored meridian-agy reply
+  (`message_end`) so pi never clamps `max_tokens` on a later continuation
+  (playbook 3b).
 
 ## pi-side config (outside this repo)
 
@@ -62,7 +76,7 @@ API, and pi-side model config. If a Meridian bug bites, report it upstream
 - `~/.pi/agent/settings.json` — thinking-level pins per model; compaction
   overrides in `examples/pi-settings-compaction.json`.
 
-## Recovery playbook (learned 2026-12-02 … 12-07)
+## Recovery playbook (learned 2026-12-02 … 12-12)
 
 1. **413 "Request exceeds 8 MiB"** — Meridian's hard body cap, fired before
    anything else. Session history carries megabytes of base64 (images/PDFs).
@@ -102,25 +116,33 @@ API, and pi-side model config. If a Meridian bug bites, report it upstream
    with the estimator: the next request must yield `max_tokens == 65536`.
 4. **400 "prompt is too long: newest complete turn exceeds …"** — not the
    480k context budget. Meridian will not send agy a single prompt over
-   **190 KB / ~52k estimated tokens** (`AG_MAX_PROMPT_BYTES`, step token cap).
-   Pi compaction serializes everything it wants summarized into **one user
-   message**, which Meridian cannot split. Built-in compaction therefore keeps
-   the last 130k tokens and summarizes only the overflow, with a small summary
-   output cap (`reserveTokens: 12000`). `extensions/meridian-agy-compact.ts`
-   runs that compact when the history pi will resend passes 160k tokens, after
-   the turn has finished (not mid-tool). Values:
-   `examples/pi-settings-compaction.json`.
-5. **After ANY manual session-file edit: restart pi-web**
+   **190 KB / 52k estimated tokens** (`AG_MAX_PROMPT_BYTES`, `stepTokens`,
+   with non-ASCII UTF-8 bytes weighted 4x heavier than ASCII). Pi's built-in
+   compaction serializes everything to summarize into **one user message**,
+   which Meridian cannot split. The earlier `keepRecentTokens: 130000`
+   workaround failed whenever a turn pushed overflow past ~52k tokens AND
+   left 130k tokens in history right after compaction, causing Meridian's
+   `renderAgColdTrim` to silently drop the compaction summary on the next
+   cold start. Fix (2026-12-12): `extensions/meridian-agy-compact.ts` now
+   intercepts `session_before_compact` for `meridian-agy` and summarizes both
+   `messagesToSummarize` and split-turn `turnPrefixMessages` iteratively in
+   chunks strictly `<= 145 KB` JSON bytes and `<= 38k` Meridian tokens, and
+   `examples/pi-settings-compaction.json` lowers `keepRecentTokens` to
+   `24000` (`reserveTokens: 12000`) so the post-compaction cold start fits
+   completely in one step without `renderAgColdTrim` dropping the summary.
+5. **After ANY manual session-file edit or extension update: restart pi-web**
    (`launchctl kickstart -k "gui/$(id -u)/com.agegr.pi-web"`) — the running
-   process keeps the old history in memory and will overwrite or resend it.
-   The same holds for Meridian after a dist patch or an `npm install`: a
-   patched file does not change a running process (see 3).
-6. **A `context` hook must be stable within a turn.** Meridian binds a pending
+   process keeps the old extensions and history in memory and will overwrite
+   or resend it. The same holds for Meridian after a dist patch or an
+   `npm install`: a patched file does not change a running process (see 3).
+6. **A `context` hook must be stable within a run.** Meridian binds a pending
    tool continuation to the exact history it delivered (`historyKey`) and to
    its execution contract. Any request-time rewrite that changes an already-
    delivered prefix between the tool call and its continuation is a 409.
-   `meridian-agy-strip-images.ts` therefore decides each image's fate once per
-   turn (`turn_start` resets the admitted set) instead of sliding a window.
+   `meridian-agy-strip-images.ts` therefore decides each image's fate once
+   per run (`agent_start` resets the admitted set — not `turn_start`, which
+   fires on every tool step!) and retains already-admitted images even if a
+   steering user message arrives mid-run.
 7. **503 "Unsupported agy version 1.5.26; this Meridian build validates agy
    1.5.13"** (2026-12-08) — agy's self-updater replaced the binary *inside*
    the pinned dir in place (`AGY_CLI_DISABLE_AUTO_UPDATE=true` did not stop
@@ -133,6 +155,36 @@ API, and pi-side model config. If a Meridian bug bites, report it upstream
    `/health` shows `cliVersion: 1.5.13`. To move deliberately: unlock with
    `chflags nouchg`, install the target version, add its build number + sha
    to the script's case, and use a Meridian whose gate validates it.
+8. **400 "prompt is too long: new input exceeds the estimated Antigravity
+   context budget" + "Context overflow recovery failed: … newest complete turn
+   exceeds the estimated input token budget"** (2026-12-12) — five bugs
+   compounded:
+   (a) Because `cacheRead` is capped at 180k (playbook 3), pi's built-in
+   threshold compaction (`480k - 12k`) never triggers on `meridian-agy`, so
+   prevention depended entirely on `meridian-agy-compact.ts`.
+   (b) `meridian-agy-compact.ts` listened on `agent_end` and guarded with
+   `if (!ctx.isIdle()) return;` — in pi 1.0.0, `_isAgentRunActive` stays
+   `true` until `_emitAgentSettled()` (`agent_settled`), so `ctx.isIdle()`
+   was ALWAYS `false` inside `agent_end` and auto-compaction never ran once
+   (sessions grew past 720k raw tokens until hitting Meridian's
+   `480k - 65536 = 414k` ceiling).
+   (c) Its estimator summed `sessionManager.getBranch()` (including all
+   pre-compaction messages!) instead of `buildSessionContext().messages`,
+   and used `chars / 4` instead of Meridian's UTF-8 token weight + cumulative
+   `output` tokens.
+   (d) When the 414k wall finally triggered pi's overflow recovery, default
+   compaction tried to send the entire overflow (~590k tokens / ~2.37 MB) in
+   one user message to Meridian, hitting the 190 KB / 52k-token single-step
+   cap (playbook 4).
+   (e) `keepRecentTokens: 130000` exceeded Meridian's cold-start step budget.
+   Fix: `extensions/meridian-agy-compact.ts` now triggers on `agent_settled`
+   (deferred one tick so `pi-web` processes `agent_settled` before
+   `compaction_start`), measures only `buildSessionContext().messages` with
+   Meridian's exact `agTextTokenWeight` + output tokens, intercepts
+   `session_before_compact` for iterative chunked summarization on all
+   compaction paths (manual, proactive, and overflow recovery), and
+   `keepRecentTokens` is lowered to `24000`. Verify with
+   `node tools/test-meridian-compact.mjs --live`.
 
 ## Upstream bugs to report (not patched here)
 

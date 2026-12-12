@@ -57,10 +57,16 @@ export default function (pi: ExtensionAPI) {
     };
   });
 
-  // Images admitted this turn, keyed by toolCallId:blockIndex. Decided once.
+  // Images admitted this run, keyed by toolCallId:blockIndex. Decided once per
+  // agent run (not per tool step) so pending tool continuations keep an
+  // identical historyKey even across tool loops or steering messages.
   let admitted = new Set<string>();
 
-  pi.on("turn_start", () => {
+  pi.on("session_start", () => {
+    admitted = new Set();
+  });
+
+  pi.on("agent_start", () => {
     admitted = new Set();
   });
 
@@ -74,8 +80,9 @@ export default function (pi: ExtensionAPI) {
 
     // Decide the fate of every current-turn image BEFORE rewriting anything,
     // in message order, so admission is deterministic and stable.
-    const keep = new Set<string>();
-    for (let i = lastUser + 1; i < src.length; i++) {
+    const keep = new Set<string>(admitted);
+    const startIdx = lastUser >= 0 ? lastUser : 0;
+    for (let i = startIdx; i < src.length; i++) {
       const message = src[i];
       if (!Array.isArray(message.content)) continue;
       message.content.forEach((block: Block, j: number) => {
@@ -99,7 +106,7 @@ export default function (pi: ExtensionAPI) {
       const content = message.content as Block[];
       content.forEach((block, j) => {
         const key = `${message.toolCallId ?? `msg${i}`}:${j}`;
-        const dropImage = block?.type === "image" && !(i > lastUser && keep.has(key));
+        const dropImage = block?.type === "image" && !keep.has(key);
         const truncate =
           meridian &&
           message.role === "toolResult" &&
