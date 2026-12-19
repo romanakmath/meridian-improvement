@@ -26,6 +26,16 @@
           "thinkingLevelMap": { "off": null, "minimal": null, "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": null }
         },
         {
+          "id": "gemini-helium",
+          "name": "Gemini Helium (Antigravity)",
+          "reasoning": true,
+          "input": ["text", "image"],
+          "contextWindow": 480000,
+          "maxTokens": 65536,
+          "compat": { "forceAdaptiveThinking": true },
+          "thinkingLevelMap": { "off": null, "minimal": null, "low": null, "medium": null, "high": null, "xhigh": "xhigh", "max": null }
+        },
+        {
           "id": "gemini-4-carbon",
           "name": "Gemini 4 Carbon (Antigravity)",
           "reasoning": true,

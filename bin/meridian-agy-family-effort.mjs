@@ -4,6 +4,7 @@ const FAMILIES = {
   "gemini-4-neon": new Set(["low", "medium", "high", "xhigh"]),
   "gemini-4-carbon": new Set(["low", "medium", "high"]),
   "gemini-4-hydrogen": new Set(["low", "medium", "high", "xhigh"]),
+  "gemini-helium": new Set(["xhigh"]),
 };
 
 function effortFromBudget(budget) {
