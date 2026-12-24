@@ -39,7 +39,7 @@ API, and pi-side model config. If a Meridian bug bites, report it upstream
   images from a pi session jsonl (replaces with stubs naming the on-disk file),
   when a session's resent payload exceeds transport limits.
 - `tools/test-meridian-compact.mjs` — offline + `--live` verification harness
-  for both extensions (jiti load check, exact Meridian token weighting,
+  for both Meridian extensions (jiti load check, exact Meridian token weighting,
   post-compaction active-context isolation, adversarial chunk packing,
   `agent_settled` lifecycle, and live multi-chunk compaction via Meridian).
 - `bin/meridian-agy-patch-usage.sh` — launch-time fix: do not sum agy's
@@ -65,6 +65,21 @@ API, and pi-side model config. If a Meridian bug bites, report it upstream
   base64 itself. Also caps `cacheRead` on each stored meridian-agy reply
   (`message_end`) so pi never clamps `max_tokens` on a later continuation
   (playbook 3b).
+- `extensions/autocompact-threshold.ts` — pi extension for **every other
+  model** (the second category, see below). Copy to `~/.pi/agent/extensions/`.
+  Compacts once the active context exceeds an absolute threshold (default
+  **350k tokens**) on `agent_settled`, using pi's own `ctx.getContextUsage()`
+  estimate. Per-model thresholds or opt-out live in
+  `MODEL_THRESHOLD_OVERRIDES`; `meridian-agy/*` is skipped. Respects
+  `compaction.enabled` (pi-web's auto-compaction toggle).
+- `tools/test-autocompact-threshold.mjs` — offline harness (real jiti loader,
+  threshold resolution, full `agent_settled` lifecycle) plus `--live`: real pi
+  in RPC mode with a throwaway session dir and a 60k threshold, expecting
+  `agent_settled` → `compaction_start` → `compaction_end`. `PI_ROOT=`/`PI_BIN=`
+  select the pi install; run it for both the global CLI and pi-web's nested copy.
+- `tools/scan-session-context.mjs` — per session: models, largest context
+  reached, compaction count; flags sessions that grew past `--min` (default
+  300k) without ever compacting.
 
 ## pi-side config (outside this repo)
 
@@ -74,7 +89,57 @@ API, and pi-side model config. If a Meridian bug bites, report it upstream
   xhigh on AI Pro), and **`contextWindow: 480000`** (Meridian's real budget).
   Reference copy: `examples/pi-models-meridian-agy.json`.
 - `~/.pi/agent/settings.json` — thinking-level pins per model; compaction
-  overrides in `examples/pi-settings-compaction.json`.
+  overrides in `examples/pi-settings-compaction.json`. Non-Meridian models
+  need **no** compaction settings: their 350k threshold comes from
+  `extensions/autocompact-threshold.ts` (see "Auto-compaction thresholds").
+
+## Auto-compaction thresholds (two categories)
+
+pi's built-in check is relative to the declared window:
+`contextTokens > contextWindow - reserveTokens` (default reserve 16,384). A
+1M-window model (GLM 5.4, Qwen 3.8 Max) therefore only compacts near **984k**
+and a 500k model near **484k**. Before 2026-12-24 that was the only check for
+non-Meridian models: GLM 5.4 ran to 691k and Qwen to 806k in real sessions
+(`tools/scan-session-context.mjs`). One `reserveTokens` value cannot express a
+single absolute threshold for different windows, so the two categories are:
+
+| Category | Mechanism | Threshold |
+|---|---|---|
+| Google models via Meridian (`meridian-agy/*`) | `extensions/meridian-agy-compact.ts` (own estimator, chunked summaries) | ~220k effective / 150k sent — set by Meridian's single-step cap, not by preference. Do not raise without re-checking playbook 4/8. |
+| Everything else (GLM, Grok, Qwen, Deepseek, direct Google, …) | `extensions/autocompact-threshold.ts` | **350k tokens**, window-independent |
+
+How the generic extension behaves:
+
+- Fires on `agent_settled` (after the run and any automatic recovery settled;
+  inside `agent_end` `ctx.isIdle()` is still false), deferred one tick so
+  pi-web receives `agent_settled` before `compaction_start`. Only after a
+  cleanly finished run; an error or abort retries the check on the next clean
+  settle.
+- Compaction itself is pi's default summarizer (`keepRecentTokens` 20k), so a
+  session lands at roughly summary + 20k afterwards. pi's overflow recovery
+  stays untouched as the backstop for a single run that outgrows its window.
+- Models whose declared window is **not larger** than the threshold are left
+  to pi's own check (already stricter), and a native
+  `compaction.modelOverrides` entry still works — the stricter of the two wins.
+- Failure → warning in the UI and a 60 s back-off (10 min for "Nothing to
+  compact", which is futile until new content arrives).
+
+Tuning one model later: edit `MODEL_THRESHOLD_OVERRIDES` in
+`extensions/autocompact-threshold.ts`, e.g. `"xai/grok-4.7": 400_000` or
+`"zai/glm-5.3-flash": null` to opt a model out. Copy to
+`~/.pi/agent/extensions/`, restart pi-web (terminal pi picks it up in new
+sessions). `PI_AUTOCOMPACT_THRESHOLD_TOKENS` replaces the default threshold for
+the whole process — test/debug only.
+
+Verify:
+
+```
+node tools/test-autocompact-threshold.mjs            # offline, global pi
+PI_ROOT=/opt/homebrew/lib/node_modules/@agegr/pi-web/node_modules/@earendil-works/pi-coding-agent \
+  node tools/test-autocompact-threshold.mjs          # offline, pi-web's pi
+node tools/test-autocompact-threshold.mjs --live     # real pi RPC E2E, ~200k glm-5.3-flash tokens
+node tools/scan-session-context.mjs --min 350000
+```
 
 ## Recovery playbook (learned 2026-12-02 … 12-12)
 
